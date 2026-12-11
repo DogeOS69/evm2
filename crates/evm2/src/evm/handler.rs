@@ -60,6 +60,13 @@ pub trait TxHandlerHooks<T: EvmTypes>: Sized {
         crate::ethereum::default_settle_gas(host, gas)
     }
 
+    /// Additional fixed fee reserved from the approved payer within the signed max-fee budget.
+    /// The default settlement pays this fee to the block beneficiary. Hooks must return zero
+    /// when fee charging is disabled, and must not mutate the signed transaction payload.
+    fn frame_additional_fee(_host: &mut Evm<'_, T>, _envelope: &T::Tx) -> HandlerResult<U256> {
+        Ok(U256::ZERO)
+    }
+
     /// Runs after frame transaction preparation, without charging its sender upfront.
     fn before_frame_execution(
         _host: &mut Evm<'_, T>,
