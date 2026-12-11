@@ -65,6 +65,8 @@ pub struct PreparedFrameTx {
     pub(super) base_fee: U256,
     /// Blob fee charged at the current block's blob base fee.
     pub(super) blob_charge: U256,
+    /// Fixed chain-specific fee reserved from the payer.
+    pub additional_fee: U256,
     /// Amount escrowed at payment approval, bounded by the signed max_fee.
     pub(super) max_cost: U256,
     // Prefix-only memoization; bound to this immutable prepared payload.
@@ -202,20 +204,24 @@ fn prepare_impl<T: EvmTypes, H: TxHandlerHooks<T>>(
         .checked_mul(U256::from(DATA_GAS_PER_BLOB))
         .and_then(|v| v.checked_mul(host.block.blob_basefee))
         .ok_or(invalid(FrameTransactionError::BaseFeeOverflow))?;
+    let additional_fee = H::frame_additional_fee(host, req.envelope)?;
+    let fixed_charge = blob_charge
+        .checked_add(additional_fee)
+        .ok_or(invalid(FrameTransactionError::PaymentOverflow))?;
     let max_gas = U256::from(gas.maximum);
     let base_fee = host.block.basefee;
     let required_max_fee = if host.feature(EvmFeatures::BASE_FEE_CHECK) {
         max_gas
             .checked_mul(base_fee)
-            .and_then(|v| v.checked_add(blob_charge))
+            .and_then(|v| v.checked_add(fixed_charge))
             .ok_or(invalid(FrameTransactionError::BaseFeeOverflow))?
     } else {
         // Relax the execution base-fee budget check while retaining the blob charge.
         max_gas
             .saturating_mul(base_fee)
-            .saturating_add(blob_charge)
+            .saturating_add(fixed_charge)
             .min(tx.fees.max_fee)
-            .max(blob_charge)
+            .max(fixed_charge)
     };
     let budget_left = tx.fees.max_fee.checked_sub(required_max_fee).ok_or(
         HandlerError::FrameFeeBudgetTooLow { required: required_max_fee, got: tx.fees.max_fee },
@@ -252,7 +258,7 @@ fn prepare_impl<T: EvmTypes, H: TxHandlerHooks<T>>(
     let max_priority_fee =
         tx.fees.max_priority_fee_per_gas.saturating_mul(max_gas).min(budget_left);
     let max_cost = required_max_fee + max_priority_fee;
-    let gas_price = (max_cost - blob_charge) / max_gas;
+    let gas_price = (max_cost - fixed_charge) / max_gas;
     let signature_hash = tx.signature_hash();
     let verified_native_proofs =
         if precheck_native_proofs { verify_native_proofs(host, tx, signature_hash)? } else { 0 };
@@ -269,6 +275,7 @@ fn prepare_impl<T: EvmTypes, H: TxHandlerHooks<T>>(
         gas_price,
         base_fee,
         blob_charge,
+        additional_fee,
         max_cost,
         verified_native_proofs,
     };
@@ -557,14 +564,14 @@ pub(crate) fn settle_fees<T: EvmTypes>(
     let base_fee_paid = used
         .saturating_mul(prepared.base_fee)
         .saturating_add(prepared.blob_charge)
-        .min(frame.precharge);
-    let available_tip = frame.precharge - base_fee_paid;
+        .min(frame.precharge - prepared.additional_fee);
+    let available_tip = frame.precharge - base_fee_paid - prepared.additional_fee;
     let priority_fee_paid =
         prepared.payload.fees.max_priority_fee_per_gas.saturating_mul(used).min(available_tip);
-    let actual = base_fee_paid + priority_fee_paid;
+    let actual = base_fee_paid + priority_fee_paid + prepared.additional_fee;
     host.state.account(&frame.payer)?.add_balance(frame.precharge - actual);
     let beneficiary = host.block.beneficiary;
-    host.state.account(&beneficiary)?.add_balance(priority_fee_paid);
+    host.state.account(&beneficiary)?.add_balance(priority_fee_paid + prepared.additional_fee);
     Ok(())
 }
 
