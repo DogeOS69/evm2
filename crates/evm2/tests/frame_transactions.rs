@@ -1353,3 +1353,49 @@ fn payment_approval_checks_balance_before_nonce_overflow(
         U256::from(1_000_000_000 - result.tx_gas_used()),
     );
 }
+
+mod additional_fee {
+    use super::*;
+    use evm2::{ExecutionConfig, evm::handler::TxHandlerHooks, registry::HandlerResult};
+
+    struct Fee;
+    impl TxHandlerHooks<BaseEvmTypes> for Fee {
+        fn frame_additional_fee(
+            host: &mut Evm<'_, BaseEvmTypes>,
+            _: &TxEnvelope,
+        ) -> HandlerResult<U256> {
+            Ok(if host.feature(EvmFeatures::FEE_CHARGE) { U256::from(1234) } else { U256::ZERO })
+        }
+    }
+
+    #[test]
+    fn additional_fee_is_reserved_refunded_and_bounded_by_signed_budget() {
+        let mut evm = super::evm(&[], &[]);
+        evm.set_execution_config(
+            ExecutionConfig::for_spec_and_version(SpecId::BOGOTA, *evm.version()),
+            SpecId::BOGOTA,
+            TxRegistry::new().with_handler(6, TxEnvelope::as_eip8141, FrameHandler::<Fee>::new()),
+            Precompiles::base(SpecId::BOGOTA),
+        );
+        let mut tx =
+            payload(vec![frame(FrameMode::Verify, SENDER), frame(FrameMode::Sender, BODY)]);
+        tx.fees.max_fee = U256::from(1233);
+        assert!(matches!(
+            evm.validate_tx(&recovered(tx.clone())),
+            Err(HandlerError::FrameFeeBudgetTooLow { .. })
+        ));
+        assert_eq!(evm.state_mut().account(&SENDER).unwrap().nonce(), 0);
+        tx.fees.max_fee = U256::from(1234);
+        let tx = recovered(tx);
+        let prefix = evm.validate_frame_prefix(&tx, 1).unwrap();
+        assert_eq!(prefix.max_cost, U256::from(1234));
+        assert_eq!(evm.state_mut().account(&SENDER).unwrap().balance(), U256::from(1_000_000_000));
+        let result = evm.transact(&tx).unwrap().commit();
+        assert_eq!(result.frame.unwrap().precharge, U256::from(1234));
+        assert_eq!(
+            evm.state_mut().account(&SENDER).unwrap().balance(),
+            U256::from(1_000_000_000 - 1234)
+        );
+        assert_eq!(evm.state_mut().account(&Address::ZERO).unwrap().balance(), U256::from(1234));
+    }
+}
