@@ -951,6 +951,13 @@ impl<'a> State<'a> {
             return Ok(Err(InstrStop::CreateCollision));
         }
 
+        if features.contains(EvmFeatures::CHECK_CREATE_ENDOWMENT)
+            && caller != address
+            && target.balance().checked_add(*value).is_none()
+        {
+            return Ok(Err(InstrStop::InvalidFEOpcode));
+        }
+
         // Deduct the endowment from the caller. A zero endowment moves nothing and leaves the
         // caller untouched, matching the prior `transfer` behaviour.
         if !value.is_zero() {

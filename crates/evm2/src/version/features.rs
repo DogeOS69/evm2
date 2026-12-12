@@ -265,6 +265,9 @@ evm_features! {
     EIP7851,
     /// Applies [EIP-8151](https://eips.ethereum.org/EIPS/eip-8151) recovery restrictions.
     EIP8151,
+    /// Rejects a contract endowment that would overflow the destination balance.
+    /// Disabled by default.
+    CHECK_CREATE_ENDOWMENT,
 }
 
 #[cfg(test)]
