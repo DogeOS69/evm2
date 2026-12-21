@@ -897,6 +897,14 @@ impl<'frame, 'host, T: EvmTypesHost> InterpreterState<'frame, 'host, T> {
         unsafe { self.0.host.unwrap_unchecked().as_mut() }
     }
 
+    /// Borrows the instruction host alongside memory without entering an inspector hook.
+    #[inline]
+    pub(in crate::interpreter) const fn memory_host(&self) -> (&Memory, &T::Host<'host>) {
+        // SAFETY: Execution installed the host. Both shared borrows end before the next
+        // mutable access through this instruction state.
+        (&self.0.memory, unsafe { self.0.host.unwrap_unchecked().as_ref() })
+    }
+
     /// Returns the active runtime version data.
     #[inline]
     pub fn version(&self) -> &Version {
