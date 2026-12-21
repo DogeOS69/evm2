@@ -1398,4 +1398,24 @@ mod additional_fee {
         );
         assert_eq!(evm.state_mut().account(&Address::ZERO).unwrap().balance(), U256::from(1234));
     }
+
+    #[test]
+    fn simulated_chain_fee_cannot_exceed_collected_escrow() {
+        let mut evm = super::evm(&[], &[]);
+        let mut version = *evm.version();
+        version.features.remove(EvmFeatures::BALANCE_CHECK | EvmFeatures::BALANCE_TOP_UP);
+        evm.set_execution_config(
+            ExecutionConfig::for_spec_and_version(SpecId::BOGOTA, version),
+            SpecId::BOGOTA,
+            TxRegistry::new().with_handler(6, TxEnvelope::as_eip8141, FrameHandler::<Fee>::new()),
+            Precompiles::base(SpecId::BOGOTA),
+        );
+        evm.state_mut().account(&SENDER).unwrap().set_balance(U256::from(7));
+        let mut tx = payload(vec![frame(FrameMode::Verify, SENDER)]);
+        tx.fees.max_fee = U256::from(1234);
+        let result = evm.transact(&recovered(tx)).unwrap().commit();
+        assert_eq!(result.frame.unwrap().precharge, U256::from(7));
+        assert_eq!(evm.state_mut().account(&SENDER).unwrap().balance(), U256::ZERO);
+        assert_eq!(evm.state_mut().account(&Address::ZERO).unwrap().balance(), U256::from(7));
+    }
 }

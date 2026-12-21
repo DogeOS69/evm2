@@ -555,17 +555,18 @@ pub(crate) fn settle_fees<T: EvmTypes>(
     }
     let used = U256::from(result.tx_gas_used());
     let frame = result.frame.as_ref().expect("frame handler produces frame results");
-    let base_fee_paid = used
-        .saturating_mul(prepared.base_fee)
-        .saturating_add(prepared.blob_charge)
-        .min(frame.precharge - prepared.additional_fee);
-    let available_tip = frame.precharge - base_fee_paid - prepared.additional_fee;
+    // Simulations without balance checks or top-ups can collect less than the fixed fee.
+    let additional_fee = prepared.additional_fee.min(frame.precharge);
+    let gas_budget = frame.precharge - additional_fee;
+    let base_fee_paid =
+        used.saturating_mul(prepared.base_fee).saturating_add(prepared.blob_charge).min(gas_budget);
+    let available_tip = gas_budget - base_fee_paid;
     let priority_fee_paid =
         prepared.payload.fees.max_priority_fee_per_gas.saturating_mul(used).min(available_tip);
-    let actual = base_fee_paid + priority_fee_paid + prepared.additional_fee;
+    let actual = base_fee_paid + priority_fee_paid + additional_fee;
     host.state.account(&frame.payer)?.add_balance(frame.precharge - actual);
     let beneficiary = host.block.beneficiary;
-    host.state.account(&beneficiary)?.add_balance(priority_fee_paid + prepared.additional_fee);
+    host.state.account(&beneficiary)?.add_balance(priority_fee_paid + additional_fee);
     Ok(())
 }
 
