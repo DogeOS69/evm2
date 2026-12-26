@@ -369,24 +369,39 @@ fn resource_fee_and_blob_validation_precedes_database_reads() {
 }
 
 #[test]
-fn frame_transaction_state_gas_respects_total_and_execution_caps() {
+fn oversized_frame_fees_are_rejected_before_database_reads() {
+    for amount in [U256::from(u128::MAX) + U256::ONE, U256::MAX] {
+        let mut tx = payload();
+        tx.fees.max_fee = amount;
+        assert_static_error("max fee", tx, invalid(FrameTransactionError::FeeOverflow));
+        let mut tx = payload();
+        tx.fees.max_priority_fee_per_gas = amount;
+        assert_static_error("priority fee", tx, invalid(FrameTransactionError::FeeOverflow));
+    }
+}
+
+#[test]
+fn frame_state_gas_counts_towards_the_total_cap_but_not_the_execution_cap() {
     let version = Version::new(SpecId::BOGOTA);
     let (cap, execution_cap) = version.tx_gas_caps();
     let mut tx = payload();
     let gas = FrameGas::calculate(&tx, &version).unwrap();
     assert!(gas.execution < execution_cap);
+    assert_eq!(cap, u64::from(u32::MAX));
     tx.frames[1].limits.state += cap - gas.maximum;
     let block = BlockEnvExt { gas_limit: U256::from(cap + 1), ..Default::default() };
     let (mut evm, reads) = evm(version, block);
     assert!(matches!(evm.validate_tx(&recovered(tx.clone())), Err(HandlerError::Database(_))));
     assert_eq!(reads.load(Ordering::Relaxed), 1);
-    tx.frames[1].limits.state += 1;
-    assert_eq!(
-        evm.validate_tx(&recovered(tx.clone())),
-        Err(HandlerError::TxGasLimitGreaterThanCap { gas_limit: cap + 1, cap })
+    let mut over_total = tx.clone();
+    over_total.frames[1].limits.state += 1;
+    assert_static_error_with_env(
+        "total gas includes state gas",
+        over_total,
+        version,
+        block,
+        HandlerError::TxGasLimitGreaterThanCap { gas_limit: cap + 1, cap },
     );
-    assert_eq!(reads.load(Ordering::Relaxed), 1);
-    tx.frames[1].limits.state = 0;
     tx.frames[1].limits.execution += execution_cap - gas.execution + 1;
     assert_eq!(
         evm.validate_tx(&recovered(tx)),
