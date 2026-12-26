@@ -269,6 +269,9 @@ evm_features! {
     ///
     /// Default: on since Bogota.
     EIP4758,
+    /// Rejects a contract endowment that would overflow the destination balance.
+    /// Disabled by default.
+    CHECK_CREATE_ENDOWMENT,
 }
 
 #[cfg(test)]

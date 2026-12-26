@@ -9,7 +9,7 @@ use alloy_eips::eip8141::{
 use alloy_primitives::{Address, B256, TxKind, U256, address};
 use common::{APPROVE_BOTH, BODY, SENDER, frame, payload, recovered};
 use evm2::{
-    Precompiles, SpecId,
+    NoopInspector, Precompiles, SpecId,
     bytecode::Bytecode,
     ethereum::TxEnvelope,
     evm::AccountInfo,
@@ -457,4 +457,38 @@ fn indicators_stored_at_protocol_verifiers_are_not_followed() {
             assert!(!bal.accounts.contains_key(&delegate));
         }
     }
+}
+
+#[test]
+fn hasclaim_reads_memory_with_a_non_stepping_inspector() {
+    // Copy the claim to offset 1, query it against VERIFIER, and return the result.
+    let code = [
+        op::PUSH1,
+        66,
+        op::PUSH0,
+        op::PUSH1,
+        1,
+        op::CALLDATACOPY,
+        op::PUSH1,
+        66,
+        op::PUSH1,
+        1,
+        op::PUSH1,
+        0xc1,
+        op::HASCLAIM,
+        op::PUSH0,
+        op::MSTORE,
+        op::PUSH1,
+        32,
+        op::PUSH0,
+        op::RETURN,
+    ];
+    let db = common::database([(SENDER, APPROVE_BOTH), (VERIFIER, &[op::STOP]), (BODY, &code)]);
+    let mut evm = common::evm(db);
+    evm.set_inspector(NoopInspector::default());
+    let claim = proof(VERIFIER, B256::repeat_byte(3), &[], 10_000);
+    let query = Frame { data: claim.data.clone(), ..frame(FrameMode::Sender, BODY) };
+    let tx = recovered(payload(vec![claim, frame(FrameMode::Verify, SENDER), query]));
+    let result = evm.transact(&tx).unwrap().discard();
+    assert_eq!(result.frame.unwrap().outputs[2].as_ref(), U256::ONE.to_be_bytes::<32>());
 }
